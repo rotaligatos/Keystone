@@ -352,6 +352,9 @@ var ACTIONS={
   apprPR:function(d){apprPR(d.id,true)},
   rejPR:function(d){apprPR(d.id,false)},
   recOdoo:function(d){recOdoo(d.pr,d.sup)},
+  recvPR:function(d){recvPR(d.id)},
+  prrSave:function(d){prrSave(d.id)},
+  prrAll:function(){document.querySelectorAll('.prri').forEach(function(i){i.value=i.getAttribute('data-q')})},
   printOdoo:function(d){printOdoo(d.id)},
   openCanvass:function(d){openCanvass(d.id)},
   quoteForm:function(d){quoteForm(d.pr,d.q)},
@@ -408,7 +411,7 @@ var PILL={
   draft:'p-grey', pending_manager:'p-amber', pending_hpo:'p-amber',
   pending_md:'p-amber', approved:'p-green', rejected:'p-red',
   issued:'p-teal', ordered:'p-teal', closed:'p-grey', received:'p-green',
-  authorized:'p-green', partially_issued:'p-amber', partially_received:'p-amber',
+  authorized:'p-green', partially_issued:'p-amber', awaiting_so:'p-amber', partially_received:'p-amber',
   sent_to_keystone:'p-amber', accepted:'p-green', rejected_by_keystone:'p-red', escalated:'p-amber',
   approved_final:'p-green', rejected_final:'p-red', pending_supervisor:'p-grey'
 };
@@ -418,7 +421,7 @@ var STATUS_LABEL={
   draft:'Draft', pending_manager:'Waiting for manager', pending_hpo:'Waiting for Head of Plant Ops',
   pending_md:'Waiting for Managing Director', approved:'Approved', rejected:'Rejected',
   issued:'Issued', ordered:'Ordered', closed:'Closed', received:'Received',
-  authorized:'Ready to issue', partially_issued:'Partly issued', partially_received:'Partly received',
+  awaiting_so:'Waiting for SO (Sales Support, HATID)', authorized:'Ready to issue', partially_issued:'Partly issued', partially_received:'Partly received',
   sent_to_keystone:'Waiting for decision', accepted:'Accepted', rejected_by_keystone:'Rejected',
   escalated:'Escalated to Head of Plant Ops', approved_final:'Approved (final)', rejected_final:'Rejected (final)',
   pending_supervisor:'Waiting for supervisor'};
@@ -481,14 +484,14 @@ async function _refreshUser(){
   // that control would be meaningless. Approver roles come only from the caps row.
   if(ME.role==='Admin'||ME.role==='Director'){
     ME.caps=Object.assign({},ME.caps,
-      {can_request:1,can_approve:1,can_vouch:1,can_release:1,can_source:1,can_issue:1,adminTier:1});
+      {can_request:1,can_approve:1,can_vouch:1,can_release:1,can_source:1,can_issue:1,can_tool_room:1,adminTier:1});
   }
   el('who').innerHTML='<b>'+esc(ME.name||ME.email)+'</b><br>'+
     esc(ME.role||'no role')+(ME.company?' · '+esc(ME.company):'');
   el('authBtn').textContent='Sign out';
   if(!_landed){ _landed=true;
     var c=ME.caps||{};
-    TAB=(c.can_issue&&!c.adminTier)?'mr':(c.is_manager_approver||c.is_hpo_approver||c.is_md_approver)&&!c.adminTier?'appr':'dash';
+    TAB=(c.can_tool_room&&!c.adminTier)?'po':(c.can_issue&&!c.adminTier)?'mr':(c.is_manager_approver||c.is_hpo_approver||c.is_md_approver)&&!c.adminTier?'appr':'dash';
     LAST[groupOf(TAB).k]=TAB; }
   render();
 }
@@ -575,7 +578,7 @@ function previewSummary(fn,d){
 var GROUPS=[
   {k:'dash',  t:'Dashboard',     i:'ti-chart-bar',     leaves:[['dash','Dashboard']]},
   {k:'queue', t:'Payment & Release', i:'ti-lock-open',     leaves:[['queue','Payment & Release']]},
-  {k:'purch', t:'Purchasing',    i:'ti-file-dollar',   leaves:[['canv','Canvassing'],['review','My requests'],['appr','Approvals'],['po','Ready for Odoo'],['src','Suppliers']]},
+  {k:'purch', t:'Purchasing',    i:'ti-file-dollar',   leaves:[['canv','Canvassing'],['review','My requests'],['appr','Approvals'],['po','Order & receive'],['src','Suppliers']]},
   {k:'wh',    t:'Warehouse',     i:'ti-package',       leaves:[['mr','Material requests'],['boards','Extra board requests']]},
   // Rommel 2026-09-28: read-only view of HATID (logistics). Signing stays in HATID.
   {k:'logi',  t:'Logistics',     i:'ti-truck-delivery',leaves:[['lg_live','Today'],['lg_pickup','Pick-ups'],['lg_sched','Delivery schedules'],['lg_map','Map'],['lg_msgs','Client messages']]},
@@ -630,7 +633,7 @@ async function refreshNeeds(force){
       my_drafts: prs.filter(function(r){return r.status==='draft'&&(r.requested_by||'').toLowerCase()===ME.email}).length,
       pr_to_approve: prs.filter(function(r){return !mine(r)&&((r.status==='pending_manager'&&c.is_manager_approver)||(r.status==='pending_hpo'&&c.is_hpo_approver))}).length,
       po_to_approve: 0,
-      po_to_act: c.can_source?prs.filter(function(r){return r.status==='approved'}).length:0,
+      po_to_act: (c.can_source||c.can_tool_room)?prs.filter(function(r){return r.status==='approved'||r.status==='ordered'}).length:0,
       mr_to_process: c.can_issue?mrs.length:0,
       boards_to_decide: brs.filter(function(r){return (r.status==='sent_to_keystone'&&(c.can_issue||c.can_release))||(r.status==='escalated'&&c.is_plant_head)}).length,
       // Canvassing: what this person can move — finish their open canvass, approve as Head of Plant Ops, or turn an approved one into a request.
@@ -1766,12 +1769,12 @@ async function viewPO(){
   var BLK={}, ap=prs.filter(function(p){return p.status==='approved'});
   await Promise.all(ap.map(function(p){return supa.rpc('adm_pr_purchase_block',{p_pr_id:p.id}).then(function(r){if(r.data)BLK[p.id]=r.data})}));
   var open=prs.filter(function(p){return p.status==='approved'});
-  var h='<div class="card"><h3>Ready for Odoo</h3>'+
-    '<p class="sub">Approved purchase requests, grouped by the supplier chosen in the canvass. Purchase only once the client has approved the Final Quotation '+
-    'and the agreed payment is in (or vouched) — KEYSTONE will not record the PO before that. Make the purchase order in <b>Odoo</b>, '+
-    'then record the Odoo PO number here. When every supplier on a request has its PO, the request is marked <b>Ordered</b>.</p>'+
+  var h='<div class="card"><h3>Order &amp; receive</h3>'+
+    '<p class="sub">Approved purchase requests, grouped by the supplier chosen in the canvass. The <b>Tool Room</b> uses the PRF as the reference to make the '+
+    'purchase order in <b>Odoo</b> (for a project, only once the client has approved and the agreed payment is in), then records the Odoo PO number here, '+
+    'and records the goods as they arrive — partial is fine. When everything has arrived the request is <b>complete</b>.</p>'+
     '<div class="grid g4">'+kpi('Waiting for an Odoo PO',open.length,'approved requests')+
-      kpi('Ordered',prs.length-open.length,'all POs recorded')+'</div></div>';
+      kpi('Ordered — waiting for goods',prs.length-open.length,'PO recorded')+'</div></div>';
   if(!prs.length){ VIEW(_vs).innerHTML=h+'<div class="card"><div class="empty">No approved requests yet.</div></div>'; return; }
   h+='<div class="card">'+listBar('odoo','Search request, job, supplier, client…')+'<div class="mini" data-lfn="odoo"></div></div><div data-lft="odoo">';
   prs.forEach(function(p){
@@ -1782,7 +1785,10 @@ async function viewPO(){
         '<span class="mini">'+esc(p.quotation_serial||'combined')+'</span>'+qLabel(p.quotation_serial)+
         '<span class="pill p-grey">'+esc(CHARGE_LABEL[p.charge_to]||'—')+'</span>'+
         '<div style="flex:1"></div><button class="ghost" data-act="printPRF" data-id="'+esc(p.id)+'"><i class="ti ti-file-text"></i> PRF</button>'+
-        '<button class="ghost" data-act="printOdoo" data-id="'+esc(p.id)+'"><i class="ti ti-printer"></i> Print for Odoo</button></div>'+
+        '<button class="ghost" data-act="printOdoo" data-id="'+esc(p.id)+'"><i class="ti ti-printer"></i> Print for Odoo</button>'+
+        ((ME.caps.can_tool_room||ME.caps.can_source)?'<button class="primary" data-act="recvPR" data-id="'+esc(p.id)+'"><i class="ti ti-package-import"></i> Record goods received</button>':'')+'</div>'+
+        (function(){var ls=L.filter(function(l){return l.pr_id===p.id}),t=0,r=0;ls.forEach(function(l){t+=Number(l.qty)||0;r+=Number(l.qty_received)||0});
+          return r>0?'<div class="mini" style="margin-top:6px">Received so far: <b>'+num(r)+'</b> of '+num(t)+'</div>':'';})()+
       (BLK[p.id]?'<div class="warn" style="margin-top:8px"><b>Not cleared to purchase yet:</b> '+esc(BLK[p.id])+'.</div>':'');
     Object.keys(groups).forEach(function(k){
       var s=S[k]||{}, q=Q.filter(function(x){return x.pr_id===p.id&&x.supplier_id===k})[0]||{}, po=O.filter(function(x){return x.pr_id===p.id&&x.supplier_id===k})[0];
@@ -1790,10 +1796,10 @@ async function viewPO(){
       h+='<div class="gate" style="margin-top:10px"><div class="row" style="flex-wrap:wrap;gap:6px"><b>'+esc(s.name||'No supplier chosen')+'</b>'+
         '<span class="mini">'+esc([q.quote_ref&&('quote '+q.quote_ref),vatLabel(q.vat_basis),q.payment_terms,q.delivery_fee?('delivery '+money(q.delivery_fee)):''].filter(Boolean).join(' · '))+'</span>'+
         '<div style="flex:1"></div>'+(po?'<span class="pill p-green">Odoo PO '+esc(po.odoo_po_no)+'</span>':
-          (ME.caps.can_source&&k!=='none'&&!BLK[p.id]?'<button class="primary" data-act="recOdoo" data-pr="'+esc(p.id)+'" data-sup="'+esc(k)+'">Record Odoo PO no.</button>':'<span class="mini">Odoo PO not recorded</span>'))+'</div>'+
+          ((ME.caps.can_source||ME.caps.can_tool_room)&&k!=='none'&&!BLK[p.id]?'<button class="primary" data-act="recOdoo" data-pr="'+esc(p.id)+'" data-sup="'+esc(k)+'">Record Odoo PO no.</button>':'<span class="mini">Odoo PO not recorded</span>'))+'</div>'+
         '<table style="margin-top:6px"><thead><tr><th>Item</th><th class="num">Qty</th><th>Unit</th><th class="num">Unit price (as quoted)</th><th class="num">Amount</th></tr></thead><tbody>'+
         groups[k].map(function(l){var o=OF[l.awarded_offer_id]||{};
-          return '<tr><td>'+esc(l.item_name)+'</td><td class="num">'+num(l.qty)+'</td><td>'+esc(l.unit||'')+'</td>'+
+          return '<tr><td>'+esc(l.item_name)+(+l.qty_received?'<div class="mini">received '+num(l.qty_received)+'</div>':'')+'</td><td class="num">'+num(l.qty)+'</td><td>'+esc(l.unit||'')+'</td>'+
             '<td class="num">'+money(o.unit_price)+'</td><td class="num">'+money((Number(o.unit_price)||0)*(Number(l.qty)||0))+'</td></tr>'}).join('')+
         '</tbody></table><div class="row right mini" style="margin-top:4px">Total as quoted <b style="margin-left:6px">'+money(tot)+'</b>&nbsp;('+esc(vatLabel(q.vat_basis))+')</div></div>';
     });
@@ -1803,6 +1809,26 @@ async function viewPO(){
 }
 var ODOO={};
 function vatLabel(v){ return {inclusive:'VAT inclusive',exclusive:'VAT exclusive',non_vat:'Non-VAT supplier',unknown:'VAT not stated'}[v]||'VAT not stated'; }
+function recvPR(prId){
+  var D=ODOO, p=(D.prs||[]).filter(function(x){return x.id===prId})[0]; if(!p) return;
+  var ls=D.L.filter(function(l){return l.pr_id===prId});
+  openModal('<h3>Goods received — '+esc(p.pr_no)+'</h3><p class="sub">Enter the total received so far for each item. Partial is fine; when everything has arrived the request is marked complete.</p>'+
+    '<table><thead><tr><th>Item</th><th class="num">Requested</th><th class="num">Received so far</th></tr></thead><tbody>'+
+    ls.map(function(l){return '<tr><td>'+esc(l.item_name)+' <span class="mini">'+esc(l.unit||'')+'</span></td><td class="num">'+num(l.qty)+'</td>'+
+      '<td class="num"><input type="number" class="prri" data-line="'+esc(l.id)+'" data-q="'+esc(l.qty)+'" min="0" max="'+esc(l.qty)+'" step="any" value="'+esc(l.qty_received||0)+'" style="width:110px;text-align:right"></td></tr>'}).join('')+
+    '</tbody></table><input id="prrNote" placeholder="Note (optional — e.g. delivery receipt no.)" style="margin-top:10px">'+
+    '<div class="row right" style="margin-top:14px"><button class="ghost" data-act="prrAll">All arrived</button><div style="flex:1"></div><button class="ghost" data-act="closeModal">Cancel</button>'+
+    '<button class="primary" data-act="prrSave" data-id="'+esc(prId)+'">Save</button></div>');
+}
+async function prrSave(prId){
+  var lines=[],bad=false;
+  document.querySelectorAll('.prri').forEach(function(i){var v=i.value===''?0:Number(i.value); if(!(v>=0)||v>Number(i.getAttribute('data-q')))bad=true; lines.push({id:i.getAttribute('data-line'),qty:v})});
+  if(bad){toast('A quantity is more than requested, or not a number.','err');return}
+  var r=await supa.rpc('adm_pr_receive',{p_pr:prId,p_lines:lines,p_note:(el('prrNote')||{}).value||null});
+  if(r.error){toast(errMsg(r.error),'err');return}
+  closeModal(); toast(r.data.completed?'Everything arrived — request complete.':'Saved — '+num(r.data.received)+' of '+num(r.data.requested)+' received.','ok');
+  _needAt=0; render();
+}
 function recOdoo(prId,supId){
   askText('Record the Odoo PO','Odoo PO number',true,function(no){
     rpcPreview('adm_pr_record_odoo_po',{p_pr_id:prId,p_supplier_id:supId,p_odoo_po:no},'Record Odoo PO — review');
@@ -3128,6 +3154,7 @@ async function viewMR(){
       '<div class="row" style="justify-content:space-between"><div><b>'+esc(r.mr_no||'—')+'</b> '+
         (r.stream==='warehouse'?'<span class="pill p-teal">warehouse</span>':'<span class="pill p-amber">purchase</span>')+' '+pill(r.status)+
         '<div class="mini">'+esc(r.quotation_serial||'')+(r.pmes_job_code?' · PMES job '+esc(r.pmes_job_code):'')+' · '+esc(r.company||'')+'</div>'+
+        (r.transfer_flow==='order_form'?'<div class="mini">Order Form <b>'+esc(r.order_form_no||'')+'</b>'+(r.so_number?' · SO '+esc(r.so_number)+' · Stock Transfer Slip <b>'+esc(r.sts_no||'')+'</b>':' · waiting for Sales Support to enter the SO in HATID')+'</div>':'')+
         qLabel(r.quotation_serial)+mrPurpose(r)+'</div>'+
       '<div class="mini" style="text-align:right">'+(r.authorized_by?'Authorized '+dt(r.authorized_at):'')+
         (r.processed_by?'<br>Processed by '+esc(r.processed_by)+' '+dt(r.processed_at):'')+
@@ -3297,7 +3324,7 @@ async function viewDash(){
     ['ready_to_release','Ready to release','terms met — unlock MR + Job Order','queue'],
     ['pr_to_approve','Requests to approve','purchase requests waiting for you','appr'],
     ['my_drafts','My drafts','purchase requests to review and sign','review'],
-    ['po_to_act','Ready for Odoo','approved requests waiting for an Odoo PO','po'],
+    ['po_to_act','Order & receive','approved requests to order in Odoo or receive','po'],
     ['mr_to_process','Materials to process','warehouse: confirm what was issued','mr'],
     ['boards_to_decide','Extra board requests','extra boards waiting for a decision','boards'],
     ['sched_to_sign','Schedules to sign','delivery schedules waiting for your signature','lg_sched'],
