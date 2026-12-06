@@ -3154,6 +3154,7 @@ async function viewMR(){
       '<div class="row" style="justify-content:space-between"><div><b>'+esc(r.mr_no||'—')+'</b> '+
         (r.stream==='warehouse'?'<span class="pill p-teal">warehouse</span>':'<span class="pill p-amber">purchase</span>')+' '+pill(r.status)+
         '<div class="mini">'+esc(r.quotation_serial||'')+(r.pmes_job_code?' · PMES job '+esc(r.pmes_job_code):'')+' · '+esc(r.company||'')+'</div>'+
+        (r.transfer_flow==='odoo_ticket'?'<div class="mini">WCLI · Odoo ticket'+(r.sts_no?' · SO '+esc(r.so_number||'')+' · SI '+esc(r.si_number||'')+' · Stock Transfer Slip <b>'+esc(r.sts_no)+'</b>':' · waiting for Sales Support to load the Odoo ticket in HATID')+'</div>':'')+
         (r.transfer_flow==='order_form'?'<div class="mini">Order Form <b>'+esc(r.order_form_no||'')+'</b>'+(r.so_number?' · SO '+esc(r.so_number)+' · Stock Transfer Slip <b>'+esc(r.sts_no||'')+'</b>':' · waiting for Sales Support to enter the SO in HATID')+'</div>':'')+
         qLabel(r.quotation_serial)+mrPurpose(r)+'</div>'+
       '<div class="mini" style="text-align:right">'+(r.authorized_by?'Authorized '+dt(r.authorized_at):'')+
