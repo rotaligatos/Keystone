@@ -984,6 +984,8 @@ function gateCard(r){
       (r.gate_id?pill(r.gate_status):'<span class="pill p-grey">no gate</span>')+
       (r.pmes_job_code?'<span class="pill p-blue">PMES '+esc(r.pmes_job_code)+'</span>':
         (r.jo_number?'<span class="pill p-grey">Job Order '+esc(r.jo_number)+'</span>':''))+
+      (r.price_agreed?'<span class="pill '+(r.price_agreed==='ok'?'p-blue':'p-amber')+'" title="The client approved the price first. Materials come from the cutting list linked in Modcraft.">Price agreed: '+
+        (r.price_agreed==='ok'?'cutting list linked':r.price_agreed==='pending'?'list waiting for approval':'waiting for cutting list')+'</span>':'')+
       '<div class="spacer" style="flex:1"></div>'+
       (r.pr_no?'<span class="pill p-grey">PR '+esc(r.pr_no)+'</span>'+pill(r.pr_status)
         :prBtnHtml(r.serial))+
