@@ -282,6 +282,41 @@ function money(n){if(n==null||n==='')return '—';
 function num(n){if(n==null||n==='')return '—';return Number(n).toLocaleString('en-PH')}
 function dt(s){if(!s)return '—';var d=new Date(s);
   return d.toLocaleDateString('en-PH',{year:'numeric',month:'short',day:'numeric'})}
+// The day something happened HERE. Stored times are UTC: cutting the text put anything before 8 AM on the day before.
+function ksDay(v){ if(!v) return ''; var t=v instanceof Date?v:new Date(v); if(!(v instanceof Date)&&String(v).length<=10||isNaN(t)) return String(v).slice(0,10);
+  var p=function(n){return (n<10?'0':'')+n}; return t.getFullYear()+'-'+p(t.getMonth()+1)+'-'+p(t.getDate()); }
+/* Date boxes (2026-12-24): one rule for every filter date. Applying a date redraws the page AND the boxes, so it must not
+   happen between keystrokes (each one is reported: year 0002, 0020, or blank while the date is not whole yet).
+   Picked in the calendar: applied at once. Typed: a second after the last key, on Enter, or when the boxes are left.
+   A start after the end is refused, never reordered: red boxes, and the page stays on the last good dates.
+   ids = [from,to] or [one]; cur = the dates in use; fn(values) applies new ones; blankOk = an empty box means no limit. */
+var KS_DATE_AT='';
+function ksDates(ids,cur,fn,blankOk){
+  var bx=ids.map(el), typed=false, wait;
+  if(bx.some(function(b){return !b})) return;
+  var whole=function(v){return /^20\d\d-/.test(v)}, half=function(b){return b.value?!whole(b.value):!!(b.validity&&b.validity.badInput)};
+  var inside=function(){return bx.indexOf(document.activeElement)>=0}, red=function(on){bx.forEach(function(b){b.style.boxShadow=on?'0 0 0 2px var(--red)':''})};
+  if(bx[1]) bx[1].min=cur[0]||'';
+  var apply=function(){
+    if(el(ids[0])!==bx[0]) return;                                   // already redrawn
+    for(var i=0;i<bx.length;i++) if(half(bx[i])||(!bx[i].value&&!blankOk)){ if(inside()) return; bx[i].value=cur[i]||''; }
+    var v=bx.map(function(b){return b.value});
+    if(v[1]&&v[0]&&v[0]>v[1]){ if(!inside()&&!bx[0].style.boxShadow){ red(true); toast('The start date is after the end date. Correct one of them; the page still shows the earlier dates.','err'); } return; }
+    red(false);
+    if(v.every(function(x,i){return x===(cur[i]||'')})) return;
+    KS_DATE_AT=inside()?document.activeElement.id:'';
+    fn(v);
+  };
+  var later=function(ms){ clearTimeout(wait); wait=setTimeout(apply,ms); };
+  bx.forEach(function(b){
+    b.onkeydown=function(e){ if(e.key==='Enter') return later(0); if(e.key!=='Tab'){ typed=true; later(1000); } };
+    b.onchange=function(){ if(b===bx[0]&&bx[1]&&document.activeElement!==bx[1]) bx[1].min=whole(b.value)?b.value:''; later(typed?1000:0); };
+    b.onpointerdown=function(){ typed=false; };
+    b.onblur=function(e){ if(bx.indexOf(e.relatedTarget)<0) later(250); };          // after the click that took the person away
+  });
+  if(ids.indexOf(KS_DATE_AT)>=0&&(!document.activeElement||document.activeElement===document.body)) el(KS_DATE_AT).focus();
+  KS_DATE_AT='';
+}
 function toast(msg,kind){var t=el('toast');t.textContent=msg;t.className=kind||'';
   t.style.display='block';clearTimeout(toast._t);
   toast._t=setTimeout(function(){t.style.display='none'},kind==='err'?9000:4200)}
@@ -849,8 +884,8 @@ function drawQueuePage(list,_vs){
        QF_TABS.map(function(t){ return tb(t[0],t[1],t[0]==='waiting'?canv.filter(function(r){return qfInDates(r,'waiting')}).length
           :fq.filter(function(r){return (t[0]==='all'||qfTabOf(r)===t[0])&&qfInDates(r,t[0])}).length); }).join('')+'</div>';
   h+='<div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px">'+
-       '<span class="mini">'+esc(qfDateLabel(QF.tab))+' from</span><input type="date" value="'+esc(QF.from)+'" onchange="qfSetDate(\'from\',this.value)" style="width:160px">'+
-       '<span class="mini">to</span><input type="date" value="'+esc(QF.to)+'" onchange="qfSetDate(\'to\',this.value)" style="width:160px">'+
+       '<span class="mini">'+esc(qfDateLabel(QF.tab))+' from</span><input type="date" value="'+esc(QF.from)+'" id="qfFrom" style="width:160px">'+
+       '<span class="mini">to</span><input type="date" value="'+esc(QF.to)+'" id="qfTo" style="width:160px">'+
        ((QF.from||QF.to)?'<button class="ghost" data-act="clearDates" style="padding:3px 10px;font-size:12px">Clear dates</button>':'')+
      '</div>';
   if(QF.tab!=='waiting'){
@@ -890,6 +925,7 @@ function drawQueuePage(list,_vs){
 
 
   VIEW(_vs).innerHTML=h;
+  if(VIEW(_vs)===el('view')) ksDates(['qfFrom','qfTo'],[QF.from,QF.to],function(v){QF.from=v[0];QF.to=v[1];drawQueuePage(QROWS)},true);
   if(QF.tab==='waiting') return;
   el('qfCo').value=QF.co; el('qfSt').value=QF.st;
   el('qfSearch').oninput=function(){QF.q=this.value;drawQueueList()};
@@ -913,7 +949,7 @@ var QF_TABS=[['waiting','Waiting for client approval'],['approved','Approved —
 // The date a row is filtered by, per tab: final-locked (waiting), released (released tabs), client approved (others).
 function qfDateOf(r,tab){
   var d=tab==='waiting'?r.final_locked_at:(tab==='paid'||tab==='balance'||tab==='vouched')?r.released_at:r.client_approved_at;
-  return d?String(d).slice(0,10):'';
+  return ksDay(d);
 }
 function qfInDates(r,tab){
   if(!QF.from&&!QF.to) return true;
@@ -921,7 +957,6 @@ function qfInDates(r,tab){
   return (!QF.from||d>=QF.from)&&(!QF.to||d<=QF.to);
 }
 function qfDateLabel(tab){ return tab==='waiting'?'Final locked':(tab==='paid'||tab==='balance'||tab==='vouched')?'Released':'Client approved'; }
-function qfSetDate(which,v){ QF[which]=v||''; drawQueuePage(QROWS); }
 function _coKey(s){s=String(s||'').toLowerCase();
   return s.indexOf('module')>=0?'M':s.indexOf('cebu')>=0?'C':s.indexOf('world class')>=0?'W':''}
 function drawQueueList(){
@@ -1860,7 +1895,7 @@ function printOdoo(prId){
     'h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 4px}table{border-collapse:collapse;width:100%}'+
     'td,th{border:1px solid #999;padding:4px 6px;text-align:left}.n{text-align:right}.m{color:#444;font-size:12px}</style></head><body>'+
     '<h1>'+e(p.pr_no)+' — purchase request for encoding in Odoo</h1><div class="m">'+e(p.company||'')+' · Job '+e(p.quotation_serial||'combined')+
-    ' · approved '+e(String(p.approved_at||p.hpo_approved_at||'').slice(0,10))+'</div>';
+    ' · approved '+e(ksDay(p.approved_at||p.hpo_approved_at))+'</div>';
   Object.keys(groups).forEach(function(k){
     var s=D.S[k]||{}, q=D.Q.filter(function(x){return x.pr_id===prId&&x.supplier_id===k})[0]||{}, tot=0;
     html+='<h2>'+e(s.name||'No supplier chosen')+'</h2><div class="m">'+e([s.tin&&('TIN '+s.tin),s.contact_person,s.contact_phone,s.address].filter(Boolean).join(' · '))+'</div>'+
@@ -1907,7 +1942,7 @@ async function openCanvass(prId){
     'The lowest is green. Choosing a higher one, an unaccredited supplier, or with fewer quotes needs a reason.</p>'+
     (draft?'<div class="row" style="margin-bottom:8px"><button class="primary" data-act="quoteForm" data-pr="'+esc(p.id)+'"><i class="ti ti-plus"></i> Add a supplier quote</button></div>':'');
   h+=quotes.length?'<div class="grid g3" style="margin-bottom:10px">'+quotes.map(function(q){var s=S[q.supplier_id]||{}, awd=offers.some(function(o){return o.quote_id===q.id&&o.status==='awarded'});
-      var exp=q.valid_until&&q.valid_until<new Date().toISOString().slice(0,10);
+      var exp=q.valid_until&&q.valid_until<ksDay(new Date());
       return '<div class="gate"><b>'+esc(s.name||'?')+'</b> '+pillSup(s.status)+
         '<div class="mini">'+esc([q.quote_ref&&('Quote '+q.quote_ref),vatLabel(q.vat_basis),q.payment_terms,q.lead_time_days!=null&&(q.lead_time_days+' days'),
           q.delivery_fee?('delivery '+money(q.delivery_fee)):''].filter(Boolean).join(' · '))+'</div>'+
@@ -2194,7 +2229,7 @@ async function openCV(id){
       (lines.some(function(l){return !l.skipped&&!l.chosen_offer_id&&offers.some(function(o){return o.cv_line_id===l.id&&o.unit_price!=null})})
         ?'<button data-act="cvCheapest"><i class="ti ti-arrow-down-circle"></i> Choose the cheapest for every item</button>':'')+'</div>':'');
   h+=quotes.length?'<div class="grid g3" style="margin-bottom:10px">'+quotes.map(function(q){var s=S[q.supplier_id]||{}, awd=offers.some(function(o){return o.quote_id===q.id&&o.status==='awarded'});
-      var exp=q.valid_until&&q.valid_until<new Date().toISOString().slice(0,10);
+      var exp=q.valid_until&&q.valid_until<ksDay(new Date());
       return '<div class="gate"><b>'+esc(s.name||'?')+'</b> '+pillSup(s.status)+
         '<div class="mini">'+esc([q.quote_ref&&('Quote '+q.quote_ref),vatLabel(q.vat_basis),q.payment_terms,q.lead_time_days!=null&&(q.lead_time_days+' days'),
           q.delivery_fee?('delivery '+money(q.delivery_fee)):''].filter(Boolean).join(' · '))+'</div>'+
@@ -2401,7 +2436,7 @@ function rptDefaults(kind){
   return {from:y+'-01-01',to:'',co:kind==='sales'?'MSSI':'',agent:'',client:'',group:'month',hidden:[]};
 }
 function rptCfg(kind){ if(!RPT.cfg[kind]) RPT.cfg[kind]=rptDefaults(kind); return RPT.cfg[kind]; }
-function rptD(s){ return s?String(s).slice(0,10):''; }
+function rptD(s){ return ksDay(s); }
 function rptIn(dateStr,f){ var d=rptD(dateStr); if(!d) return !f.from&&!f.to; return (!f.from||d>=f.from)&&(!f.to||d<=f.to); }
 function rptDays(a,b){ if(!a||!b) return null; return (new Date(b)-new Date(a))/86400000; }
 function rptAvg(arr){ arr=arr.filter(function(x){return x!=null&&isFinite(x)}); return arr.length?arr.reduce(function(s,x){return s+x},0)/arr.length:null; }
@@ -2581,7 +2616,7 @@ function rptDraw(kind,_vs){
   VIEW(_vs).innerHTML=h;
   var redraw=function(){ rptDraw(kind,render._seq); };
   var bind=function(id,k){var e=el(id); if(e) e.onchange=function(){f[k]=this.value; redraw();}};
-  bind('rFrom','from'); bind('rTo','to'); bind('rCo','co'); bind('rAg','agent'); bind('rGr','group');
+  ksDates(['rFrom','rTo'],[f.from,f.to],function(v){f.from=v[0];f.to=v[1];redraw()},true); bind('rCo','co'); bind('rAg','agent'); bind('rGr','group');
   var c=el('rCl'); if(c){ var t; c.oninput=function(){var v=this.value; clearTimeout(t); t=setTimeout(function(){f.client=v; redraw(); setTimeout(function(){var e=el('rCl'); if(e){e.focus(); e.setSelectionRange(v.length,v.length)}},0)},400)}; }
   document.querySelectorAll('[data-sec]').forEach(function(b){b.onchange=function(){var k=this.getAttribute('data-sec');
     f.hidden=f.hidden.filter(function(x){return x!==k}); if(!this.checked) f.hidden.push(k); redraw(); var d=document.querySelector('#view details'); if(d) d.open=true;}});
@@ -2642,7 +2677,7 @@ function rptSvg(c,print){
 function rptVisible(){ var m=RPT.model, h=m.f.hidden||[]; return {charts:m.charts.filter(function(c){return h.indexOf(c.k)<0}),tables:m.tables.filter(function(t){return h.indexOf(t.k)<0})}; }
 function rptFilterText(){ var f=RPT.model.f;
   return [(f.from||f.to)?('Dates: '+(f.from||'start')+' to '+(f.to||'today')):'All dates',f.co?'Company: '+f.co:'All companies',f.agent?'Agent: '+f.agent:'',f.client?'Client contains: '+f.client:''].filter(Boolean).join(' · '); }
-function rptFileName(ext){ return (RPT.model.title.replace(/[^A-Za-z0-9]+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.'+ext); }
+function rptFileName(ext){ return (RPT.model.title.replace(/[^A-Za-z0-9]+/g,'_')+'_'+ksDay(new Date())+'.'+ext); }
 async function rptXlsx(){
   try{ await loadXLSX(); }catch(e){ toast(errMsg(e),'err'); return; }
   var m=RPT.model, v=rptVisible(), wb=XLSX.utils.book_new();
@@ -2766,7 +2801,7 @@ function pillSup(s){
   return '<span class="pill '+(m[s]||'p-grey')+'">'+esc(supStatusLabel(s))+'</span>';
 }
 function supDocState(list){
-  var today=new Date().toISOString().slice(0,10), in30=new Date(Date.now()+30*86400000).toISOString().slice(0,10), o={n:list.length,expired:0,soon:0};
+  var today=ksDay(new Date()), in30=ksDay(new Date(Date.now()+30*86400000)), o={n:list.length,expired:0,soon:0};
   list.forEach(function(x){ if(!x.expires_on) return; if(x.expires_on<today) o.expired++; else if(x.expires_on<=in30) o.soon++; });
   return o;
 }
@@ -2835,7 +2870,7 @@ async function openSupplier(id){
   var d=await supa.from('adm_supplier_docs').select('*').eq('supplier_id',id).order('uploaded_at',{ascending:false});
   var p=await supa.from('adm_supplier_products').select('id,item_name,unit,price,captured_at,spec,category').eq('supplier_id',id).order('item_name');
   var docs=d.data||[], prods=p.data||[], pn={}; prods.forEach(function(x){pn[x.id]=x.item_name});
-  var today=new Date().toISOString().slice(0,10), in30=new Date(Date.now()+30*86400000).toISOString().slice(0,10);
+  var today=ksDay(new Date()), in30=ksDay(new Date(Date.now()+30*86400000));
   var req=((CACHE.cfg&&CACHE.cfg.value)||{}).accreditationDocs||['BIR 2303 (COR)','DTI / SEC registration',"Mayor's permit"];
   var have=function(t){return docs.some(function(x){return x.doc_type===t&&!x.replaced_by&&(!x.expires_on||x.expires_on>=today)})};
   openModal('<h3>'+esc(r.name)+' '+pillSup(r.status)+'</h3>'+
@@ -2848,7 +2883,7 @@ async function openSupplier(id){
       '<div style="max-height:320px;overflow:auto"><table id="spT"><thead><tr><th>Item / service</th><th>Unit</th><th class="num">Last price</th><th>Last bought</th></tr></thead><tbody>'+
       prods.map(function(x){return '<tr><td>'+esc(x.item_name)+(x.category?'<div class="mini">'+esc(x.category)+'</div>':'')+'</td><td class="mini">'+esc(x.unit||'')+'</td>'+
         '<td class="num">'+(x.price!=null?money(x.price):'<span class="mini">no price in Odoo</span>')+'</td>'+
-        '<td class="mini">'+esc(x.captured_at?String(x.captured_at).slice(0,10):'')+(x.spec?' · '+esc(x.spec.replace(/^Last bought on /,'')):'')+'</td></tr>'}).join('')+
+        '<td class="mini">'+esc(ksDay(x.captured_at))+(x.spec?' · '+esc(x.spec.replace(/^Last bought on /,'')):'')+'</td></tr>'}).join('')+
       '</tbody></table></div>':'<div class="empty">Nothing recorded yet.</div>')+
     '<h4 style="margin:14px 0 6px">Accreditation papers</h4>'+
     '<div class="row" style="flex-wrap:wrap;gap:6px">'+req.map(function(t){return '<span class="pill '+(have(t)?'p-green':'p-amber')+'">'+(have(t)?'✓ ':'Missing: ')+esc(t)+'</span>'}).join('')+'</div>'+
@@ -3494,7 +3529,9 @@ async function lgCall(what,args){
 async function lgLoad(force,date){
   var want=date||LG.date||null;
   if(!force&&LG.ov&&Date.now()-LG.at<25000&&(!want||LG.ov.date===want)) return LG.ov;
-  if(LG.busy) return LG.busy;
+  if(LG.busy){ if(LG.busyFor===want) return LG.busy;           // a load for another day is running: let it end, then load this one
+    try{ await LG.busy }catch(e){} return lgLoad(true,want); }
+  LG.busyFor=want;
   LG.busy=(async function(){
     try{ var ov=await lgCall('overview',want?{date:want}:{}); LG.ov=ov; LG.at=Date.now(); LG.err='';
       if(!LG.date) LG.date=ov.today; lgNotifyNew(); return ov; }
@@ -3555,7 +3592,8 @@ function pkMin(v){return (Date.now()-new Date(v.arrived))/60000/Math.max(1,v.sos
 function pkTgt(co){var t=(LG.pk&&LG.pk.targets||{})[co]||{};return {t:Number(t.target||15),w:Number(t.warn||10)}}
 function pkOver(){return ((LG.pk&&LG.pk.live)||[]).filter(function(v){return v.counted&&pkMin(v)>=pkTgt(v.company).t})}
 async function pkPoll(){
-  try{ LG.pk=await lgCall('pickup',LG.pkArgs||{}); LG.pkAt=Date.now(); }catch(e){ return; }
+  var A=LG.pkArgs;
+  try{ var got=await lgCall('pickup',A||{}); if(A!==LG.pkArgs) return; LG.pk=got; LG.pkAt=Date.now(); }catch(e){ return; }
   var over=pkOver(), ids=over.map(function(v){return v.label});
   NEED.lg_pickup=over.length; drawTabs();
   var fresh=ids.filter(function(k){return (LG.pkSeen||[]).indexOf(k)<0});
@@ -3579,7 +3617,8 @@ setInterval(function(){ if(LG.pk){ pkBanner(); if(TAB==='lg_pickup') pkDrawLive(
 async function viewLgPickup(){
   var _vs=render._seq;
   if(!LG.pk) VIEW(_vs).innerHTML='<div class="empty">Loading pick-ups from HATID…</div>';
-  try{ LG.pk=await lgCall('pickup',LG.pkArgs||{}); LG.pkAt=Date.now(); }catch(e){ return lgFail(e,'lg_pickup') }
+  var A=LG.pkArgs;
+  try{ var got=await lgCall('pickup',A||{}); if(A!==LG.pkArgs) return; LG.pk=got; LG.pkAt=Date.now(); }catch(e){ return lgFail(e,'lg_pickup') }
   var a=LG.pkArgs||{};
   VIEW(_vs).innerHTML='<div class="card"><div class="row" style="justify-content:space-between"><div><h3>Pick-ups</h3>'+
       '<p class="sub" style="margin:0">From HATID Pick-up mode: clients in the queue now, and how many were served within the target.</p></div>'+
@@ -3587,7 +3626,7 @@ async function viewLgPickup(){
     '<div class="row" style="margin-top:10px"><label class="mini">From <input type="date" id="pkFrom" value="'+esc(LG.pk.from)+'" style="width:auto"></label>'+
       '<label class="mini">To <input type="date" id="pkTo" value="'+esc(LG.pk.to)+'" style="width:auto"></label></div></div>'+
     '<div id="pkLive"></div><div id="pkStats"></div>';
-  el('pkFrom').onchange=el('pkTo').onchange=function(){LG.pkArgs={from:el('pkFrom').value,to:el('pkTo').value};viewLgPickup()};
+  ksDates(['pkFrom','pkTo'],[LG.pk.from,LG.pk.to],function(v){LG.pkArgs={from:v[0],to:v[1]};viewLgPickup()});
   pkDraw(); pkBanner();
   lgLive(pkPoll);
 }
@@ -3652,7 +3691,7 @@ async function viewLgLive(){
         return '<option value="'+esc(p.id)+'"'+(f.pool===p.id?' selected':'')+'>'+esc(p.name)+'</option>'}).join('')+'</select>':'')+
     '</div></div>'+
     '<div id="lgKpi"></div><div id="lgBody"></div>';
-  el('lgDate').onchange=function(){LG.date=this.value||ov.today;render()};
+  ksDates(['lgDate'],[ov.date],function(v){LG.date=v[0];render()});
   el('lgQ').oninput=function(){f.q=this.value;lgDrawLive()};
   if(el('lgCo')) el('lgCo').onchange=function(){f.co=this.value;lgDrawLive()};
   if(el('lgPool')) el('lgPool').onchange=function(){f.pool=this.value;lgDrawLive()};
