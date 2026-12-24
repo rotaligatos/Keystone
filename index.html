@@ -1263,7 +1263,8 @@ function vouchFieldsHtml(){
     '<label>Reason (required)</label><textarea id="vR" rows="2"></textarea>'+
     '<label>Proof that they vouched (required)</label><input id="vP" type="file" accept="image/*,application/pdf">'+
     '<div class="mini">A screenshot of their message, an email, or a signed note. Image or PDF, up to 10 MB.</div>'+
-    '<label>Vouch expires (optional)</label><input id="vE" type="date">';
+    '<label>Vouch expires (optional)</label><input id="vE" type="date" min="'+ksDay(new Date())+'">'+
+    '<div class="mini">It covers the whole of that day. Leave it empty if the vouch does not expire.</div>';
 }
 function readVouchFields(){
   var name=el('vN').value.trim(), reason=el('vR').value.trim(), f=el('vP').files&&el('vP').files[0];
@@ -1271,7 +1272,12 @@ function readVouchFields(){
   if(!reason){toast('A reason is required to vouch.','err');return null}
   if(!f){toast('Attach proof that it was vouched.','err');return null}
   if(f.size>10*1024*1024){toast('The proof file is over 10 MB.','err');return null}
-  return {name:name,reason:reason,file:f,exp:el('vE').value?new Date(el('vE').value).toISOString():null};
+  // Half typed reads blank, which would mean "never expires": refuse it.
+  var x=el('vE'), d=x.value;
+  if(d?!/^20\d\d-/.test(d):(x.validity&&x.validity.badInput)){toast('The expiry date is not complete. Finish it or clear it.','err');return null}
+  if(d&&d<ksDay(new Date())){toast('The expiry date has already passed.','err');return null}
+  // To the end of that day here (Rommel, 2026-12-24). It used to end at 8 AM: midnight UTC.
+  return {name:name,reason:reason,file:f,exp:d?new Date(d+'T23:59:59+08:00').toISOString():null};
 }
 async function applyVouch(gid,vf,gateJustOpened){
   var safe=String(vf.file.name).replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80);
